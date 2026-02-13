@@ -1,0 +1,189 @@
+TL;DR — How to Launch the Auto-Summarization System (ASLM)
+
+You launch it in 5 clear steps:
+
+Import database
+
+Install Python dependencies
+
+Configure DB credentials
+
+Test via CLI
+
+Trigger via browser (PHP)
+
+That’s it.
+
+Below is the full production launch guide.
+
+This system follows your architecture from autoSummarization.docx
+
+✅ STEP 1 — Import Database
+
+Open:
+
+phpMyAdmin (UWAMP)
+
+GoDaddy → cPanel → Databases
+
+Create database:
+
+CREATE DATABASE astraal_lxp;
+USE astraal_lxp;
+
+
+Import:
+
+/database/aslm_schema.sql
+
+
+Verify tables exist:
+
+content_units
+content_summaries
+summary_audit_log
+summarization_settings
+
+✅ STEP 2 — Install Python Dependencies
+
+Go to:
+
+/python/
+
+
+Install:
+
+pip install nltk scikit-learn mysql-connector-python
+
+
+Download tokenizer once:
+
+python -c "import nltk; nltk.download('punkt')"
+
+✅ STEP 3 — Configure Database Credentials
+
+Edit inside:
+
+/python/summarizer.py
+
+
+Replace:
+
+host="localhost",
+user="db_user",
+password="db_password",
+database="astraal_lxp"
+
+
+With your real credentials.
+
+Also confirm:
+
+/public_html/config/db.php
+
+
+Uses the same DB credentials.
+
+✅ STEP 4 — Insert Test Content
+
+Insert a test unit:
+
+INSERT INTO content_units
+(course_id, unit_title, content_text)
+VALUES
+(1,
+'Introduction to Machine Learning',
+'Machine learning is a subset of artificial intelligence that enables systems to learn from data. It involves algorithms that improve automatically through experience. Supervised learning, unsupervised learning, and reinforcement learning are major paradigms. ML is widely used in healthcare, finance, and automation.');
+
+✅ STEP 5 — Test via CLI (Recommended First)
+
+Go inside /python/:
+
+python summarizer.py 1 short
+
+
+Where:
+
+1 = unit_id
+short = summary type
+
+
+Now check database:
+
+SELECT * FROM content_summaries;
+
+
+You should see generated summary.
+
+✅ STEP 6 — Launch via Browser (Production Mode)
+
+Open in browser:
+
+http://localhost/astraal-aslm/public_html/content/view_content.php?unit_id=1
+
+
+Then click:
+
+Short / Medium / Bullet
+
+
+This runs:
+
+exec("python3 /home/username/python/summarizer.py $unit_id $type");
+
+
+And renders summary.
+
+🔄 FULL EXECUTION FLOW
+Learner opens content
+        ↓
+Clicks summary type
+        ↓
+PHP trigger
+        ↓
+summarizer.py
+        ↓
+TF-IDF ranking
+        ↓
+Summary stored in DB
+        ↓
+Rendered in UI
+
+⏰ OPTIONAL — Add Cron
+
+GoDaddy → Cron Jobs:
+
+Add:
+
+php /home/username/public_html/cron/nightly_summary_refresh.php
+
+
+Schedule nightly refresh.
+
+⚠ Common Errors
+1️⃣ “python3 not found”
+
+Use full path:
+
+exec("/usr/local/bin/python3 /home/username/python/summarizer.py 1 short");
+
+2️⃣ Summary not appearing
+
+Check:
+
+SELECT * FROM content_summaries;
+
+
+If empty:
+
+Verify model runs
+
+Verify nltk punkt installed
+
+Verify content_text not empty
+
+3️⃣ Permission denied
+
+Run:
+
+chmod +x summarizer.py
