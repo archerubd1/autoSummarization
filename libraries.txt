@@ -1,0 +1,45 @@
+
+
+
+APP layout
+
+
+astraal-aslm/
+│
+├── database/
+│   └── aslm_schema.sql
+│
+├── public_html/
+│   ├── config/
+│   │   └── db.php
+│   │
+│   ├── content/
+│   │   ├── view_content.php
+│   │   ├── generate_summary.php
+│   │   └── toggle_summary.php
+│   │
+│   ├── faculty/
+│   │   ├── summarization_settings.php
+│   │   └── save_settings.php
+│   │
+│   └── dashboard.php
+│
+├── python/
+│   ├── summarizer.py
+│   ├── text_utils.py
+│   └── requirements.txt
+│
+└── cron/
+    └── nightly_summary_refresh.php
+
+
+
+LIBRARIES etc 
+
+
+pip install nltk scikit-learn mysql-connector-python
+
+Download tokenizer once:
+
+import nltk
+nltk.download('punkt')
