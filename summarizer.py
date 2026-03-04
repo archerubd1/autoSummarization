@@ -1,66 +1,92 @@
-import sys, mysql.connector, nltk, PyPDF2, pytesseract, os
-from PIL import Image
-from sklearn.feature_extraction.text import TfidfVectorizer
+import sys
+import mysql.connector
+import nltk
+from sklearn.feature_extraction.text import TfidfVectorizer, CountVectorizer
 import numpy as np
+import hashlib
 
-# Ensure this path matches your Tesseract installation
-pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
-nltk.download('punkt', quiet=True)
+nltk.download('punkt')
 
-def analyze_material(unit_id, file_path=None):
-    try:
-        db = mysql.connector.connect(host="localhost", user="root", password="root", database="astraal_lxp")
-        cursor = db.cursor(dictionary=True)
-        text = ""
+unit_id = sys.argv[1]
 
-        # 1. Extraction: PDF, Images, or DB Text
-        if file_path and os.path.exists(file_path):
-            ext = file_path.split('.')[-1].lower()
-            if ext == 'pdf':
-                with open(file_path, 'rb') as f:
-                    pdf = PyPDF2.PdfReader(f)
-                    for page in pdf.pages: text += page.extract_text() or ""
-            elif ext in ['jpg', 'jpeg', 'png']:
-                text = pytesseract.image_to_string(Image.open(file_path))
-            
-            cursor.execute("UPDATE content_units SET content_text=%s WHERE unit_id=%s", (text, unit_id))
-        else:
-            cursor.execute("SELECT content_text FROM content_units WHERE unit_id=%s", (unit_id,))
-            row = cursor.fetchone()
-            text = row['content_text'] if row else ""
+db = mysql.connector.connect(
+    host="localhost",
+    user="root",
+    password="root",
+    database="astraal_lxp"
+)
 
-        if not text or len(text.strip()) < 10:
-            print("Error: No content found.")
-            return
+cursor = db.cursor(dictionary=True)
 
-        # 2. AI Summarization (TF-IDF)
-        sentences = nltk.sent_tokenize(text)
-        if len(sentences) > 3:
-            vectorizer = TfidfVectorizer(stop_words='english')
-            matrix = vectorizer.fit_transform(sentences)
-            scores = np.asarray(matrix.sum(axis=1)).flatten()
-            top_idx = np.argsort(scores)
-            
-            short_sum = " ".join([sentences[i] for i in sorted(top_idx[-2:])])
-            bullets = "\n".join(["- " + sentences[i].strip() for i in sorted(top_idx[-5:])])
-        else:
-            short_sum = bullets = text
+# Get content
+cursor.execute("SELECT content_text, course_id FROM content_units WHERE unit_id=%s",(unit_id,))
+row = cursor.fetchone()
 
-        # 3. Store Results
-        sql = "INSERT INTO content_summaries (unit_id, summary_type, summary_text) VALUES (%s, %s, %s) ON DUPLICATE KEY UPDATE summary_text=%s"
-        cursor.execute(sql, (unit_id, 'short', short_sum, short_sum))
-        cursor.execute(sql, (unit_id, 'bullet', bullets, bullets))
-        
-        db.commit()
-        print("Success: Analysis Complete.")
+if not row:
+    sys.exit()
 
-    except Exception as e:
-        print(f"Python Error: {str(e)}")
-    finally:
-        if 'db' in locals(): db.close()
+text = row['content_text']
+course_id = row['course_id']
 
-if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        u_id = sys.argv[1]
-        f_path = sys.argv[2] if len(sys.argv) > 2 else None
-        analyze_material(u_id, f_path)
+# Check if disabled
+cursor.execute("SELECT enabled FROM summarization_settings WHERE course_id=%s",(course_id,))
+setting = cursor.fetchone()
+
+if setting and setting['enabled'] == 0:
+    sys.exit()
+
+sentences = nltk.sent_tokenize(text)
+
+def generate_summary(top_n):
+    vectorizer = TfidfVectorizer(stop_words='english')
+    X = vectorizer.fit_transform(sentences)
+    scores = np.sum(X.toarray(), axis=1)
+    ranked = sorted(zip(sentences, scores), key=lambda x: x[1], reverse=True)
+    return [r[0] for r in ranked[:top_n]]
+
+def extract_keywords(text, top_n=10):
+    cv = CountVectorizer(stop_words='english')
+    matrix = cv.fit_transform([text])
+    counts = matrix.toarray()[0]
+    words = cv.get_feature_names_out()
+    ranked = sorted(zip(words, counts), key=lambda x: x[1], reverse=True)
+    return [w[0] for w in ranked[:top_n]]
+
+# Generate summaries
+short_summary = " ".join(generate_summary(3))
+medium_summary = " ".join(generate_summary(6))
+bullet_summary = "\n".join(["• " + s for s in generate_summary(5)])
+revision_notes = "\n".join(["• " + s for s in generate_summary(8)])
+
+keywords = ", ".join(extract_keywords(text))
+
+self_test = ""
+for s in generate_summary(5):
+    self_test += "Q: Explain - " + s + "\n\n"
+
+summaries = {
+    "short": short_summary,
+    "medium": medium_summary,
+    "bullet_points": bullet_summary,
+    "revision_notes": revision_notes,
+    "key_terms": keywords,
+    "self_test": self_test
+}
+
+for type_name, content in summaries.items():
+    cursor.execute("""
+    INSERT INTO content_summaries
+    (unit_id, summary_type, summary_text, model_version, generated_on)
+    VALUES (%s,%s,%s,%s,NOW())
+    """,(unit_id,type_name,content,'ASLM_v3.0'))
+
+# Audit log
+input_hash = hashlib.md5(text.encode()).hexdigest()
+
+cursor.execute("""
+INSERT INTO summary_audit_log
+(unit_id, model_version, input_hash, generated_on)
+VALUES (%s,%s,%s,NOW())
+""",(unit_id,'ASLM_v3.0',input_hash))
+
+db.commit()
